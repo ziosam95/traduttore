@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://generativelanguage.googleapis.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="theme-color" content="#141816">
+  <title>Traduttore italiano – brasiliano</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="screen" id="principale">
+    <header class="topbar">
+      <h1>Traduttore</h1>
+      <button class="iconbtn" id="apri-cronologia" aria-label="Cronologia"><svg viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.4M3.5 3.8v4.6h4.6M12 7.5V12l3 2"/></svg></button>
+      <button class="iconbtn" id="apri-impostazioni" aria-label="Impostazioni"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></svg></button>
+    </header>
+
+    <p class="avviso" id="offline" role="status" hidden>Sei senza internet: puoi rileggere la cronologia, ma non tradurre.</p>
+    <section class="avviso" id="benvenuto" hidden>
+      <p>Per tradurre serve la tua chiave gratuita di Google. Si fa una volta sola.</p>
+      <button class="btn" id="vai-chiave">Inserisci la chiave</button>
+    </section>
+
+    <div class="lingue">
+      <span id="lingua-da"></span>
+      <button class="iconbtn scambia" id="scambia" aria-label="Scambia le lingue"><svg viewBox="0 0 24 24"><path d="M4 8.5h15M15 4.5l4 4-4 4M20 15.5H5M9 11.5l-4 4 4 4"/></svg></button>
+      <span id="lingua-a"></span>
+    </div>
+
+    <div class="carta">
+      <textarea id="testo" rows="4" maxlength="5000" aria-label="Testo da tradurre"></textarea>
+      <div class="azioni">
+        <button class="chip" id="detta" hidden>Detta</button>
+        <button class="chip" id="cancella" hidden>Cancella</button>
+      </div>
+    </div>
+
+    <div class="toni" role="radiogroup" aria-label="Tono">
+      <label><input type="radio" name="tono" value="auto" checked><span>Come l'originale</span></label>
+      <label><input type="radio" name="tono" value="informale"><span>Informale</span></label>
+      <label><input type="radio" name="tono" value="formale"><span>Formale</span></label>
+    </div>
+    <details id="box-contesto">
+      <summary>Aggiungi contesto</summary>
+      <input id="contesto" maxlength="300" autocomplete="off" aria-label="Contesto" placeholder="Es. messaggio a un'amica, email a un hotel">
+    </details>
+
+    <button class="btn largo" id="traduci">Traduci</button>
+    <p class="errore" id="errore" role="alert" hidden></p>
+
+    <section class="carta risultato" id="risultato" hidden>
+      <h2 id="titolo-risultato"></h2>
+      <p id="traduzione"></p>
+      <ul id="note" hidden></ul>
+      <p class="errore" id="incompleta" hidden>La risposta si è interrotta: la traduzione potrebbe non essere completa.</p>
+      <div class="azioni" id="azioni-risultato" hidden>
+        <button class="chip" id="copia">Copia</button>
+        <button class="chip" id="ascolta">Ascolta</button>
+        <button class="chip" id="spiega">Spiega e alternative</button>
+      </div>
+      <p id="spiegazione" aria-live="polite" hidden></p>
+    </section>
+  </main>
+
+  <dialog id="cronologia" aria-labelledby="t-cron">
+    <div class="topbar"><h2 id="t-cron">Cronologia</h2><button class="chip" data-chiudi>Chiudi</button></div>
+    <p class="muted">Resta solo su questo telefono (ultime 100).</p>
+    <ul id="lista"></ul>
+    <button class="chip pericolo" id="svuota">Cancella tutto</button>
+  </dialog>
+
+  <dialog id="impostazioni" aria-labelledby="t-imp">
+    <div class="topbar"><h2 id="t-imp">Impostazioni</h2><button class="chip" data-chiudi>Chiudi</button></div>
+    <h3>Chiave gratuita di Google</h3>
+    <ol>
+      <li>Apri <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener">Google AI Studio</a> ed entra con il tuo account Google.</li>
+      <li>Crea una chiave e copiala.</li>
+      <li>Incollala qui sotto.</li>
+    </ol>
+    <p class="muted"><strong>Per restare gratis non attivare i pagamenti</strong> nel progetto Google della chiave. La chiave resta solo su questo telefono: non mandarla a nessuno.</p>
+    <input id="chiave" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Incolla la chiave" aria-label="Chiave di Google">
+    <p id="stato-chiave" role="status"></p>
+    <div class="azioni">
+      <button class="btn" id="salva-chiave">Controlla e salva</button>
+      <button class="chip pericolo" id="togli-chiave" hidden>Togli la chiave</button>
+    </div>
+    <h3>Privacy</h3>
+    <p class="muted">I testi vengono inviati a Google per essere tradotti. Con la quota gratuita, fuori da Europa, Regno Unito e Svizzera Google può usarli per migliorare i suoi prodotti. Non inserire password o dati delicati.</p>
+    <h3>Qualità</h3>
+    <p><a href="prove.html">Prova le frasi difficili</a></p>
+  </dialog>
+
+  <div id="toast" role="status" hidden></div>
+  <noscript><p>Per usare l'app attiva JavaScript nelle impostazioni del browser.</p></noscript>
+  <script src="avvio.js"></script>
+  <script src="motore.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
