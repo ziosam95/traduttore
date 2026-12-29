@@ -4,6 +4,9 @@ const Motore = (() => {
   const BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
   // Dal migliore al più leggero, tutti con quota gratuita (verificato il 29/12/2026). Se uno è esaurito si passa al successivo.
   const MODELLI = ['gemini-helium', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+  // Quanto "riflettono" prima di scrivere: il minimo che ciascuno accetta, perché è la riflessione a farli aspettare.
+  const MINIMO = { 'gemini-helium': 'minimal', 'gemini-3.8-flash': 'low', 'gemini-3.5-flash-lite': 'minimal' };
+  const SORPASSO = 3000;  // ms senza una parola prima di far partire anche il modello successivo
   const ATTESA = 40000;   // ms senza ricevere nulla prima di arrendersi
   const LINGUA = { it: 'italiano', pt: 'portoghese brasiliano' };
   const K = 'traduttore-chiave';
@@ -109,7 +112,7 @@ ${traduzione}
     return fine('richiesta');
   }
 
-  async function chiamaModello(modello, prompt, { signal, onTesto, k } = {}) {
+  async function chiamaModello(modello, prompt, { signal, onTesto, k, livello } = {}) {
     const ctl = new AbortController();
     let scaduto = false, timer;
     const vivo = () => { clearTimeout(timer); timer = setTimeout(() => { scaduto = true; ctl.abort(); }, ATTESA); };
@@ -123,7 +126,7 @@ ${traduzione}
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: REGOLE }] },
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: { thinkingConfig: { thinkingLevel: 'low' } },
+          generationConfig: { thinkingConfig: { thinkingLevel: livello || MINIMO[modello] } },
         }),
       });
       if (!res.ok) throw await leggiErrore(res, modello, k);
@@ -161,29 +164,70 @@ ${traduzione}
   MESSAGGI.modello = 'I modelli gratuiti usati dall\'app non sono più disponibili: l\'app va aggiornata.';
   MESSAGGI.rete = 'Non riesco a collegarmi a Google. Controlla internet e riprova.';
 
-  async function chiedi(prompt, opz = {}) {
-    if (!opz.k && !chiave.leggi()) throw err('chiave_manca');
-    if (navigator.onLine === false) throw err('offline');
-    let ultimo;
-    for (const m of MODELLI) {
-      try { return await chiamaModello(m, prompt, opz); }
-      catch (e) {
-        if (!['limite', 'occupato', 'modello', 'permesso', 'richiesta'].includes(e.codice)) throw e;
-        ultimo ||= e;   // si mostra il motivo del modello principale
-      }
-    }
-    throw ultimo;
+  // Modelli da lasciare in pausa dopo un rifiuto, così non si perde tempo a richiamarli ogni volta.
+  const PAUSA = { limite: 10, occupato: 2, permesso: 60, modello: 60, richiesta: 60 };   // minuti
+  const KP = 'traduttore-pause';
+  const pause = () => { try { return JSON.parse(localStorage.getItem(KP)) || {}; } catch { return {}; } };
+  function metti(m, codice) {
+    const p = pause();
+    if (codice) p[m] = Date.now() + PAUSA[codice] * 60000; else if (p[m]) delete p[m]; else return;
+    try { localStorage.setItem(KP, JSON.stringify(p)); } catch { /* si riproverà la prossima volta */ }
+  }
+
+  /* Chiama il modello migliore; se rifiuta, o non ha ancora scritto nulla dopo SORPASSO ms, parte anche il successivo.
+     Vince il primo che comincia a scrivere, gli altri vengono fermati. */
+  function chiedi(prompt, opz = {}) {
+    if (!opz.k && !chiave.leggi()) return Promise.reject(err('chiave_manca'));
+    if (navigator.onLine === false) return Promise.reject(err('offline'));
+    const p = pause(), riposa = (m) => p[m] > Date.now();
+    const coda = [...MODELLI.filter((m) => !riposa(m)), ...MODELLI.filter(riposa)];
+    return new Promise((ok, ko) => {
+      const attivi = new Map();
+      let vince = null, primo = null, timer, chiuso = false;
+      const ferma = () => attivi.forEach((c) => c.abort());
+      const chiudi = (f, v) => { if (chiuso) return; chiuso = true; clearTimeout(timer); opz.signal?.removeEventListener('abort', annulla); ferma(); f(v); };
+      const annulla = () => chiudi(ko, new Errore('annullato', ''));
+      if (opz.signal?.aborted) return annulla();
+      opz.signal?.addEventListener('abort', annulla);
+      const parti = () => {
+        clearTimeout(timer);
+        const m = coda.shift();
+        if (!m) return;
+        const ctl = new AbortController();
+        attivi.set(m, ctl);
+        if (coda.length) timer = setTimeout(() => { if (!vince) parti(); }, SORPASSO);
+        chiamaModello(m, prompt, {
+          k: opz.k, livello: opz.livello, signal: ctl.signal,
+          onTesto: (t) => {
+            if (chiuso || (vince && vince !== m)) return;
+            if (!vince) { vince = m; clearTimeout(timer); attivi.forEach((c, x) => { if (x !== m) c.abort(); }); }
+            opz.onTesto?.(t);
+          },
+        }).then((r) => { metti(m); chiudi(ok, r); }, (e) => {
+          attivi.delete(m);
+          if (chiuso || e.codice === 'annullato') return;
+          if (!(e.codice in PAUSA)) return chiudi(ko, e);
+          metti(m, e.codice);
+          primo ||= e;   // si mostra il motivo del modello principale
+          if (vince === m) vince = null;
+          if (vince) return;
+          if (coda.length) parti(); else if (!attivi.size) chiudi(ko, primo);
+        });
+      };
+      parti();
+    });
   }
 
   return {
     chiave, interpreta, LINGUA,
     async traduci(dati, { signal, onParziale } = {}) {
+      const inizio = Date.now();
       const r = await chiedi(richiestaTraduzione(dati), { signal, onTesto: (t) => onParziale?.(interpreta(t, dati.da, dati.a)) });
       const esito = interpreta(r.testo, dati.da, dati.a);
       if (!esito.traduzione) throw err('vuoto');
-      return { ...esito, incompleta: r.incompleta, modello: r.modello };
+      return { ...esito, incompleta: r.incompleta, modello: r.modello, secondi: (Date.now() - inizio) / 1000 };
     },
-    async spiega(dati, { signal, onTesto } = {}) { return (await chiedi(richiestaSpiegazione(dati), { signal, onTesto })).testo.replace(/\*\*|^#+\s*/gm, '').trim(); },
+    async spiega(dati, { signal, onTesto } = {}) { return (await chiedi(richiestaSpiegazione(dati), { signal, onTesto, livello: 'low' })).testo.replace(/\*\*|^#+\s*/gm, '').trim(); },
     // Fa una vera mini traduzione: controllare solo la chiave non basta, Google può accettarla e poi rifiutare di tradurre.
     async provaChiave(k) { await chiedi('Traduci in portoghese brasiliano, rispondi solo con la traduzione: ciao', { k }); },
   };

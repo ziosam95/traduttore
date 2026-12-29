@@ -44,6 +44,7 @@
     $('note').hidden = !r.note?.length;
     $('incompleta').hidden = !r.incompleta;
     $('azioni-risultato').hidden = !finita;
+    $('tempo').hidden = true;
   }
   function chiudiSpiegazione() { spiegando?.abort(); spiegando = null; $('spiegazione').hidden = true; $('spiegazione').textContent = ''; $('spiega').disabled = false; }
   function chiudiRisultato() { zitto(); chiudiSpiegazione(); corrente = null; $('risultato').hidden = true; }
@@ -69,7 +70,8 @@
       corrente = { ...dati, ...r };
       if (r.da !== da) { da = r.da; aggiornaLingue(); toast('Lingua riconosciuta: ' + NOME[da]); }
       mostra(corrente, true);
-      const { modello, ...voce } = corrente;
+      $('tempo').textContent = `${r.secondi.toFixed(1).replace('.', ',')} secondi · ${r.modello}`; $('tempo').hidden = false;
+      const { modello, secondi, ...voce } = corrente;
       if (!r.incompleta) memoria.scrivi('cronologia', [{ ...voce, quando: Date.now() }, ...memoria.leggi('cronologia', [])].slice(0, 100));
       salvaPref();
     } catch (e) {
