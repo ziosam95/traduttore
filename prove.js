@@ -29,7 +29,7 @@ for (const [da, testo, controlla] of FRASI) {
   b.onclick = async () => {
     b.disabled = true; esito.hidden = false; esito.className = 'esito'; esito.textContent = 'Traduco…';
     try { const r = await Motore.traduci({ testo, da, a: da === 'it' ? 'pt' : 'it', tono: 'auto', contesto: '' }); esito.textContent = r.traduzione + (r.note.length ? '\n\nNota: ' + r.note.join('\n') : ''); }
-    catch (e) { esito.className = 'esito errore'; esito.textContent = e.message; }
+    catch (e) { esito.className = 'esito errore'; esito.textContent = e.message + (e.dettaglio ? '\nDettaglio: ' + e.dettaglio : ''); }
     b.disabled = false;
   };
   box.append(s);

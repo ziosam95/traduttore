@@ -69,11 +69,13 @@ ${traduzione}
     return { da, a, traduzione: (i < 0 ? t : t.slice(0, i)).trim(), note };
   }
 
-  class Errore extends Error { constructor(codice, testo) { super(testo); this.codice = codice; } }
+  class Errore extends Error { constructor(codice, testo, dettaglio = '', link = '') { super(testo); Object.assign(this, { codice, dettaglio, link }); } }
   const MESSAGGI = {
     offline: 'Non c\'è internet. Il testo resta qui: riprova quando torna la rete.',
     chiave_manca: 'Prima serve la tua chiave gratuita di Google.',
-    chiave: 'La chiave non è valida o non ha i permessi. Controllala nelle impostazioni.',
+    chiave: 'Google non riconosce la chiave. Se l\'hai appena creata aspetta un minuto, altrimenti copiala di nuovo nelle impostazioni.',
+    verifica: 'La chiave è giusta, ma Google vuole prima verificare il tuo progetto con il telefono. È gratis: si inquadra un codice QR. Non serve attivare i pagamenti.',
+    permesso: 'Google non permette a questa chiave di tradurre. Prova a crearne una nuova in Google AI Studio.',
     limite: 'Hai raggiunto il limite gratuito. Se è quello al minuto, basta aspettare un po\'; se è quello del giorno, riprova domani. Non hai pagato nulla.',
     occupato: 'Il servizio di Google è sovraccarico. Riprova tra poco.',
     lento: 'La risposta non arriva. Controlla la connessione e riprova.',
@@ -82,21 +84,32 @@ ${traduzione}
     paese: 'La quota gratuita di Google non è disponibile per questo account o Paese. Non attivare i pagamenti se vuoi restare gratis.',
     richiesta: 'Google non ha accettato la richiesta. Riprova; se succede ancora, l\'app va aggiornata.',
   };
-  const err = (c) => new Errore(c, MESSAGGI[c]);
+  const err = (c, dettaglio, link) => new Errore(c, MESSAGGI[c], dettaglio, link);
 
-  async function leggiErrore(res) {
+  async function leggiErrore(res, modello, k) {
     let e = {};
     try { let j = await res.json(); if (Array.isArray(j)) j = j[0]; e = j.error || {}; } catch { /* risposta non leggibile */ }
-    const motivo = JSON.stringify(e.details || '') + ' ' + (e.message || '');
-    if (/API_KEY|API key/i.test(motivo) || res.status === 401 || res.status === 403) return err('chiave');
-    if (e.status === 'FAILED_PRECONDITION' || /location is not supported/i.test(motivo)) return err('paese');
-    if (res.status === 429) return err('limite');
-    if (res.status === 404) return err('modello');
-    if (res.status >= 500) return err('occupato');
-    return err('richiesta');
+    const motivi = (e.details || []).map((d) => d.reason).filter(Boolean).join(' ');
+    const tutto = `${motivi} ${e.message || ''}`;
+    // Quello che ha detto Google, senza la chiave: serve a capire il problema.
+    k ||= chiave.leggi();
+    let detto = `${res.status} ${e.status || ''} ${motivi} (${modello}): ${e.message || 'nessun messaggio'}`;
+    if (k) detto = detto.split(k).join('…');
+    const fine = (c, link) => err(c, detto.slice(0, 400), link);
+    if (/VERIFICATION_REQUIRED|must be verified/i.test(tutto)) {
+      const n = tutto.match(/verify\?project=(\d+)/);
+      return fine('verifica', n ? 'https://aistudio.google.com/verify?project=' + n[1] : 'https://aistudio.google.com/projects');
+    }
+    if (/API_KEY_(INVALID|EXPIRED)|API key (not valid|expired)/i.test(tutto) || res.status === 401) return fine('chiave');
+    if (/location is not supported/i.test(tutto)) return fine('paese');
+    if (res.status === 403) return fine('permesso');
+    if (res.status === 429) return fine('limite');
+    if (res.status === 404) return fine('modello');
+    if (res.status >= 500) return fine('occupato');
+    return fine('richiesta');
   }
 
-  async function chiamaModello(modello, prompt, { signal, onTesto }) {
+  async function chiamaModello(modello, prompt, { signal, onTesto, k } = {}) {
     const ctl = new AbortController();
     let scaduto = false, timer;
     const vivo = () => { clearTimeout(timer); timer = setTimeout(() => { scaduto = true; ctl.abort(); }, ATTESA); };
@@ -106,20 +119,20 @@ ${traduzione}
     try {
       const res = await fetch(`${BASE}${modello}:streamGenerateContent?alt=sse`, {
         method: 'POST', signal: ctl.signal, referrerPolicy: 'strict-origin-when-cross-origin',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': chiave.leggi() },
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': k || chiave.leggi() },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: REGOLE }] },
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
           generationConfig: { thinkingConfig: { thinkingLevel: 'low' } },
         }),
       });
-      if (!res.ok) throw await leggiErrore(res);
+      if (!res.ok) throw await leggiErrore(res, modello, k);
       const lettore = res.body.getReader(), dec = new TextDecoder();
       let resto = '', testo = '', fine = '';
       const riga = (r) => {
         if (!r.startsWith('data:')) return;
         let j; try { j = JSON.parse(r.slice(5)); } catch { return; }
-        if (j.error) throw err(j.error.code === 429 ? 'limite' : 'occupato');
+        if (j.error) throw err(j.error.code === 429 ? 'limite' : 'occupato', `${j.error.code} (${modello}): ${j.error.message}`.slice(0, 400));
         if (j.promptFeedback?.blockReason) throw err('bloccato');
         const c = j.candidates?.[0];
         if (c?.finishReason) fine = c.finishReason;
@@ -149,14 +162,14 @@ ${traduzione}
   MESSAGGI.rete = 'Non riesco a collegarmi a Google. Controlla internet e riprova.';
 
   async function chiedi(prompt, opz = {}) {
-    if (!chiave.leggi()) throw err('chiave_manca');
+    if (!opz.k && !chiave.leggi()) throw err('chiave_manca');
     if (navigator.onLine === false) throw err('offline');
     let ultimo;
     for (const m of MODELLI) {
       try { return await chiamaModello(m, prompt, opz); }
       catch (e) {
-        if (!['limite', 'occupato', 'modello'].includes(e.codice)) throw e;
-        if (!ultimo || e.codice === 'limite') ultimo = e;   // il limite è il motivo più utile da mostrare
+        if (!['limite', 'occupato', 'modello', 'permesso', 'richiesta'].includes(e.codice)) throw e;
+        ultimo ||= e;   // si mostra il motivo del modello principale
       }
     }
     throw ultimo;
@@ -171,12 +184,7 @@ ${traduzione}
       return { ...esito, incompleta: r.incompleta, modello: r.modello };
     },
     async spiega(dati, { signal, onTesto } = {}) { return (await chiedi(richiestaSpiegazione(dati), { signal, onTesto })).testo.replace(/\*\*|^#+\s*/gm, '').trim(); },
-    // Controlla la chiave senza consumare traduzioni.
-    async provaChiave(k) {
-      if (navigator.onLine === false) throw err('offline');
-      let res;
-      try { res = await fetch(BASE + MODELLI[0], { headers: { 'x-goog-api-key': k } }); } catch { throw err('rete'); }
-      if (!res.ok) { const e = await leggiErrore(res); if (e.codice !== 'modello') throw e; }
-    },
+    // Fa una vera mini traduzione: controllare solo la chiave non basta, Google può accettarla e poi rifiutare di tradurre.
+    async provaChiave(k) { await chiedi('Traduci in portoghese brasiliano, rispondi solo con la traduzione: ciao', { k }); },
   };
 })();

@@ -76,3 +76,5 @@ dialog input { margin: 14px 0 8px; }
 .prova p { overflow-wrap: anywhere; }
 .prova .esito { font-size: 18px; white-space: pre-wrap; }
 #prove { display: grid; gap: 14px; }
+.rimedio { display: block; padding: 12px 0; font-weight: 650; }
+.errore small { display: block; margin-top: 6px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; user-select: text; }

@@ -17,7 +17,13 @@
 
   let toastT;
   function toast(t) { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { $('toast').hidden = true; }, 2200); }
-  function errore(t) { $('errore').textContent = t || ''; $('errore').hidden = !t; }
+  // Mostra il messaggio e, se c'è, il link per risolvere e il motivo esatto dato da Google.
+  function scriviErrore(box, e) {
+    box.textContent = e.message;
+    if (e.link) { const a = document.createElement('a'); a.href = e.link; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Verifica il progetto su Google'; a.className = 'rimedio'; box.append(a); }
+    if (e.dettaglio) { const d = document.createElement('small'); d.textContent = 'Dettaglio: ' + e.dettaglio; box.append(d); }
+  }
+  function errore(t) { if (t?.message) scriviErrore($('errore'), t); else $('errore').textContent = t || ''; $('errore').hidden = !t; }
   function salvaPref() { memoria.scrivi('preferenze', { da, tono: tono(), testo: $('testo').value, contesto: $('contesto').value }); }
 
   function aggiornaLingue() {
@@ -69,7 +75,7 @@
     } catch (e) {
       if (inCorso !== ctl || e.codice === 'annullato') return;
       chiudiRisultato();
-      errore(e.message);
+      errore(e);
       if (e.codice === 'offline') aggiornaStato();
     } finally { if (inCorso === ctl) interrompi(); }
   }
@@ -84,7 +90,7 @@
       if (spiegando === ctl) box.textContent = t;
     } catch (e) {
       if (spiegando !== ctl || e.codice === 'annullato') return;
-      box.className = 'errore'; box.textContent = e.message; $('spiega').disabled = false;
+      box.className = 'errore'; scriviErrore(box, e); $('spiega').disabled = false;
     }
   }
 
@@ -174,10 +180,16 @@
     if (!/^[\x21-\x7e]+$/.test(k)) { statoChiave('La chiave contiene spazi o caratteri strani: copiala di nuovo.', true); return; }
     $('salva-chiave').disabled = true; statoChiave('Controllo…');
     try {
-      await Motore.provaChiave(k);
+      await Motore.provaChiave(k).catch((e) => {
+        if (['verifica', 'limite', 'occupato'].includes(e.codice)) { Motore.chiave.salva(k); $('chiave').value = ''; aggiornaStato(); }   // la chiave è giusta: si tiene
+        throw e;
+      });
       Motore.chiave.salva(k);
       $('chiave').value = ''; aggiornaStato(); errore(''); statoChiave('Funziona! Chiave salvata su questo telefono.');
-    } catch (e) { statoChiave(e.codice ? e.message : 'Il telefono non permette di salvare la chiave: esci dalla navigazione in incognito.', true); }
+    } catch (e) {
+      statoChiave('', true);
+      scriviErrore($('stato-chiave'), e.codice ? e : { message: 'Il telefono non permette di salvare la chiave: esci dalla navigazione in incognito.' });
+    }
     finally { $('salva-chiave').disabled = false; }
   }
 

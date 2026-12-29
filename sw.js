@@ -1,5 +1,5 @@
 // L'app si apre anche senza internet (tradurre no: serve la rete). Prova prima la rete, poi la copia salvata.
-const CACHE = 'traduttore-v1';
+const CACHE = 'traduttore-v2';
 const SHELL = ['./', 'index.html', 'prove.html', 'style.css', 'avvio.js', 'motore.js', 'app.js', 'prove.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
 
