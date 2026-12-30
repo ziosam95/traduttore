@@ -1,5 +1,6 @@
 (() => {
   const $ = (id) => document.getElementById(id);
+  const VERSIONE = 6;   // aumentarla insieme a CACHE in sw.js
   const NOME = { it: 'Italiano', pt: 'Brasiliano' };
   const VOCE = { it: 'it-IT', pt: 'pt-BR' };
   const memoria = {
@@ -24,7 +25,7 @@
     if (e.dettaglio) { const d = document.createElement('small'); d.textContent = 'Dettaglio: ' + e.dettaglio; box.append(d); }
   }
   function errore(t) { if (t?.message) scriviErrore($('errore'), t); else $('errore').textContent = t || ''; $('errore').hidden = !t; }
-  function salvaPref() { memoria.scrivi('preferenze', { da, tono: tono(), testo: $('testo').value, contesto: $('contesto').value }); }
+  function salvaPref() { memoria.scrivi('preferenze', { da, tono: tono() }); }
 
   function aggiornaLingue() {
     $('lingua-da').textContent = NOME[da];
@@ -48,6 +49,11 @@
   }
   function chiudiSpiegazione() { spiegando?.abort(); spiegando = null; $('spiegazione').hidden = true; $('spiegazione').textContent = ''; $('spiega').disabled = false; }
   function chiudiRisultato() { zitto(); chiudiSpiegazione(); corrente = null; $('risultato').hidden = true; }
+  function svuotaTesto() {
+    interrompi(); fermaDettatura(); chiudiRisultato(); errore('');
+    $('testo').value = ''; $('contesto').value = ''; $('box-contesto').open = false;
+    aggiornaTesto(); scrollTo(0, 0);
+  }
   function interrompi() { inCorso?.abort(); inCorso = null; $('traduci').textContent = 'Traduci'; }
 
   async function traduci() {
@@ -201,29 +207,43 @@
     if (corrente) $('testo').value = corrente.traduzione;   // così si può subito controllare o rispondere
     da = altra(da); chiudiRisultato(); aggiornaLingue(); aggiornaTesto(); salvaPref();
   };
-  // Invio traduce subito, senza dover chiudere la tastiera. Sul PC, Maiusc+Invio va a capo.
-  // Alcune tastiere Android non segnalano il tasto ma solo l'"a capo": per questo si controllano entrambi.
+  /* Invio traduce subito, senza dover chiudere la tastiera. Sul PC, Maiusc+Invio va a capo.
+     Ogni tastiera Android segnala Invio a modo suo (tasto, "a capo" o testo composto), quindi oltre al tasto
+     si controlla il risultato: se scrivendo è comparso un a capo in più, lo si toglie e si traduce. */
+  const TOCCO = matchMedia('(pointer: coarse)').matches;   // sul telefono Maiusc non conta: può essere la maiuscola automatica
   const invio = () => { if (!inCorso) traduci(); };
-  let maiusc = false;
+  const righe = (t) => t.split('\n').length;
+  let maiusc = false, prima = '';
   for (const id of ['testo', 'contesto']) {
     $(id).addEventListener('keydown', (e) => {
-      maiusc = e.shiftKey;
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); invio(); }
+      maiusc = e.shiftKey && !TOCCO;
+      if (e.key === 'Enter' && !maiusc && !e.isComposing) { e.preventDefault(); invio(); }
     });
   }
-  const aCapo = (e) => !maiusc && (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph');
-  $('testo').addEventListener('beforeinput', (e) => { if (aCapo(e) && e.cancelable) { e.preventDefault(); invio(); } });
+  $('testo').addEventListener('beforeinput', (e) => {
+    prima = $('testo').value;
+    if (!maiusc && e.cancelable && /^insert(LineBreak|Paragraph)$/.test(e.inputType)) { e.preventDefault(); invio(); }
+  });
   $('testo').oninput = (e) => {
-    if (e && aCapo(e)) {   // l'"a capo" è entrato lo stesso: si toglie e si traduce
-      const t = $('testo'), i = t.selectionStart;
-      if (t.value[i - 1] === '\n') t.value = t.value.slice(0, i - 1) + t.value.slice(i);
-      invio();
+    const t = $('testo'), i = t.selectionStart;
+    const scritto = e && !maiusc && !/^(insertFrom|history|delete)/.test(e.inputType || '');   // incollare o annullare non traduce
+    if (scritto && righe(t.value) === righe(prima) + 1 && t.value[i - 1] === '\n') {
+      t.value = t.value.slice(0, i - 1) + t.value.slice(i);
+      setTimeout(invio);   // dopo che la tastiera ha finito di scrivere
     }
-    aggiornaTesto(); salvaPref();
+    prima = t.value;
+    aggiornaTesto();
   };
-  $('contesto').oninput = salvaPref;
+
+  // Riaprendo l'app si parte da zero: le frasi vecchie restano solo nella cronologia.
+  // Se la frase non è ancora stata tradotta e l'app era solo in secondo piano, non si butta via.
+  let uscita = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { uscita = Date.now(); return; }
+    if (corrente && !inCorso && uscita && Date.now() - uscita > 30000) svuotaTesto();
+  });
   document.querySelectorAll('input[name=tono]').forEach((i) => { i.onchange = salvaPref; });
-  $('cancella').onclick = () => { interrompi(); fermaDettatura(); chiudiRisultato(); errore(''); $('testo').value = ''; aggiornaTesto(); salvaPref(); $('testo').focus(); };
+  $('cancella').onclick = () => { svuotaTesto(); $('testo').focus(); };
   $('copia').onclick = copia;
   $('spiega').onclick = spiega;
   if (sintesi) { $('ascolta').onclick = ascolta; sintesi.getVoices(); } else $('ascolta').hidden = true;
@@ -241,10 +261,11 @@
   addEventListener('online', () => { aggiornaStato(); if (!inCorso) errore(''); });
   addEventListener('offline', aggiornaStato);
 
-  $('testo').value = pref.testo || ''; $('contesto').value = pref.contesto || ''; $('box-contesto').open = !!pref.contesto;
+  $('testo').value = ''; $('contesto').value = '';
   document.querySelectorAll('input[name=tono]').forEach((i) => { i.checked = i.value === (pref.tono || 'auto'); });
   if (history.state?.finestra) history.replaceState(null, '');
-  aggiornaLingue(); aggiornaTesto(); aggiornaStato();
+  aggiornaLingue(); aggiornaTesto(); aggiornaStato(); salvaPref();   // toglie anche il vecchio testo salvato
+  $('versione').textContent = 'Versione ' + VERSIONE;
   window.appPartita = true;
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 })();

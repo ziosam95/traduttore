@@ -32,7 +32,7 @@
     </div>
 
     <div class="carta">
-      <textarea id="testo" rows="4" enterkeyhint="go" maxlength="5000" aria-label="Testo da tradurre"></textarea>
+      <textarea id="testo" rows="4" enterkeyhint="go" autocomplete="off" maxlength="5000" aria-label="Testo da tradurre"></textarea>
       <div class="azioni">
         <button class="chip" id="detta" hidden>Detta</button>
         <button class="chip" id="cancella" hidden>Cancella</button>
@@ -93,6 +93,7 @@
     <p class="muted">I testi vengono inviati a Google per essere tradotti. Con la quota gratuita, fuori da Europa, Regno Unito e Svizzera Google può usarli per migliorare i suoi prodotti. Non inserire password o dati delicati.</p>
     <h3>Qualità</h3>
     <p><a href="prove.html">Prova le frasi difficili</a></p>
+    <p class="muted" id="versione"></p>
   </dialog>
 
   <div id="toast" role="status" hidden></div>
