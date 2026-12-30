@@ -61,7 +61,7 @@
     const dati = { testo, da, a: altra(da), tono: tono(), contesto: $('contesto').value.trim() };
     const ctl = inCorso = new AbortController();
     $('traduci').textContent = 'Ferma';
-    $('testo').blur();
+    $('testo').blur(); $('contesto').blur();   // chiude la tastiera
     mostra({ ...dati, traduzione: '' }, false);
     $('risultato').scrollIntoView({ block: 'nearest' });
     try {
@@ -201,7 +201,26 @@
     if (corrente) $('testo').value = corrente.traduzione;   // così si può subito controllare o rispondere
     da = altra(da); chiudiRisultato(); aggiornaLingue(); aggiornaTesto(); salvaPref();
   };
-  $('testo').oninput = () => { aggiornaTesto(); salvaPref(); };
+  // Invio traduce subito, senza dover chiudere la tastiera. Sul PC, Maiusc+Invio va a capo.
+  // Alcune tastiere Android non segnalano il tasto ma solo l'"a capo": per questo si controllano entrambi.
+  const invio = () => { if (!inCorso) traduci(); };
+  let maiusc = false;
+  for (const id of ['testo', 'contesto']) {
+    $(id).addEventListener('keydown', (e) => {
+      maiusc = e.shiftKey;
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); invio(); }
+    });
+  }
+  const aCapo = (e) => !maiusc && (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph');
+  $('testo').addEventListener('beforeinput', (e) => { if (aCapo(e) && e.cancelable) { e.preventDefault(); invio(); } });
+  $('testo').oninput = (e) => {
+    if (e && aCapo(e)) {   // l'"a capo" è entrato lo stesso: si toglie e si traduce
+      const t = $('testo'), i = t.selectionStart;
+      if (t.value[i - 1] === '\n') t.value = t.value.slice(0, i - 1) + t.value.slice(i);
+      invio();
+    }
+    aggiornaTesto(); salvaPref();
+  };
   $('contesto').oninput = salvaPref;
   document.querySelectorAll('input[name=tono]').forEach((i) => { i.onchange = salvaPref; });
   $('cancella').onclick = () => { interrompi(); fermaDettatura(); chiudiRisultato(); errore(''); $('testo').value = ''; aggiornaTesto(); salvaPref(); $('testo').focus(); };
