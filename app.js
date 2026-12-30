@@ -70,8 +70,8 @@
       corrente = { ...dati, ...r };
       if (r.da !== da) { da = r.da; aggiornaLingue(); toast('Lingua riconosciuta: ' + NOME[da]); }
       mostra(corrente, true);
-      $('tempo').textContent = `${r.secondi.toFixed(1).replace('.', ',')} secondi · ${r.modello}`; $('tempo').hidden = false;
-      const { modello, secondi, ...voce } = corrente;
+      $('tempo').textContent = `${r.secondi.toFixed(1).replace('.', ',')} secondi · ${r.modello}` + (r.secondi > 6 ? ' — ' + r.diario : ''); $('tempo').hidden = false;
+      const { modello, secondi, diario, ...voce } = corrente;
       if (!r.incompleta) memoria.scrivi('cronologia', [{ ...voce, quando: Date.now() }, ...memoria.leggi('cronologia', [])].slice(0, 100));
       salvaPref();
     } catch (e) {

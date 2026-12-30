@@ -2,12 +2,12 @@
    così in futuro si può cambiare servizio senza toccare il resto dell'app. */
 const Motore = (() => {
   const BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
-  // Dal migliore al più leggero, tutti con quota gratuita (verificato il 29/12/2026). Se uno è esaurito si passa al successivo.
-  const MODELLI = ['gemini-helium', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
-  // Quanto "riflettono" prima di scrivere: il minimo che ciascuno accetta, perché è la riflessione a farli aspettare.
-  const MINIMO = { 'gemini-helium': 'minimal', 'gemini-3.8-flash': 'low', 'gemini-3.5-flash-lite': 'minimal' };
-  const SORPASSO = 3000;  // ms senza una parola prima di far partire anche il modello successivo
-  const ATTESA = 40000;   // ms senza ricevere nulla prima di arrendersi
+  // Il migliore, poi il più rapido come riserva, poi un altro ancora. Tutti con quota gratuita (verificato il 29/12/2026).
+  const MODELLI = ['gemini-helium', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'];
+  // Riflessione prima di scrivere: "low" è quella provata sul telefono; Flash-Lite usa la sua, che è già la minima.
+  const RIFLESSIONE = { 'gemini-helium': 'low', 'gemini-3.8-flash': 'low' };
+  const SORPASSO = 2500;  // ms senza una parola prima di far partire anche il modello successivo
+  const ATTESA = 30000;   // ms senza ricevere nulla prima di arrendersi con un modello
   const LINGUA = { it: 'italiano', pt: 'portoghese brasiliano' };
   const K = 'traduttore-chiave';
 
@@ -112,7 +112,7 @@ ${traduzione}
     return fine('richiesta');
   }
 
-  async function chiamaModello(modello, prompt, { signal, onTesto, k, livello } = {}) {
+  async function chiamaModello(modello, prompt, { signal, onTesto, onRisposta, k } = {}) {
     const ctl = new AbortController();
     let scaduto = false, timer;
     const vivo = () => { clearTimeout(timer); timer = setTimeout(() => { scaduto = true; ctl.abort(); }, ATTESA); };
@@ -126,10 +126,11 @@ ${traduzione}
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: REGOLE }] },
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: { thinkingConfig: { thinkingLevel: livello || MINIMO[modello] } },
+          ...(RIFLESSIONE[modello] && { generationConfig: { thinkingConfig: { thinkingLevel: RIFLESSIONE[modello] } } }),
         }),
       });
       if (!res.ok) throw await leggiErrore(res, modello, k);
+      onRisposta?.();
       const lettore = res.body.getReader(), dec = new TextDecoder();
       let resto = '', testo = '', fine = '';
       const riga = (r) => {
@@ -162,10 +163,12 @@ ${traduzione}
     } finally { clearTimeout(timer); signal?.removeEventListener('abort', stop); }
   }
   MESSAGGI.modello = 'I modelli gratuiti usati dall\'app non sono più disponibili: l\'app va aggiornata.';
+  MESSAGGI.interrotto = 'La risposta si è interrotta a metà. Riprova.';
   MESSAGGI.rete = 'Non riesco a collegarmi a Google. Controlla internet e riprova.';
 
   // Modelli da lasciare in pausa dopo un rifiuto, così non si perde tempo a richiamarli ogni volta.
-  const PAUSA = { limite: 10, occupato: 2, permesso: 60, modello: 60, richiesta: 60 };   // minuti
+  const PAUSA = { limite: 10, occupato: 2, permesso: 60, modello: 60, richiesta: 60, lento: 15 };   // minuti
+  const RIPROVABILI = [...Object.keys(PAUSA), 'rete', 'vuoto', 'interrotto'];
   const KP = 'traduttore-pause';
   const pause = () => { try { return JSON.parse(localStorage.getItem(KP)) || {}; } catch { return {}; } };
   function metti(m, codice) {
@@ -174,44 +177,56 @@ ${traduzione}
     try { localStorage.setItem(KP, JSON.stringify(p)); } catch { /* si riproverà la prossima volta */ }
   }
 
-  /* Chiama il modello migliore; se rifiuta, o non ha ancora scritto nulla dopo SORPASSO ms, parte anche il successivo.
-     Vince il primo che comincia a scrivere, gli altri vengono fermati. */
+  /* Chiama il modello migliore; se rifiuta, o non scrive nulla per SORPASSO ms, parte anche il successivo.
+     Vince il primo che FINISCE: se uno comincia a scrivere e poi si blocca, gli altri sono ancora in corsa. */
   function chiedi(prompt, opz = {}) {
     if (!opz.k && !chiave.leggi()) return Promise.reject(err('chiave_manca'));
     if (navigator.onLine === false) return Promise.reject(err('offline'));
     const p = pause(), riposa = (m) => p[m] > Date.now();
     const coda = [...MODELLI.filter((m) => !riposa(m)), ...MODELLI.filter(riposa)];
+    const inizio = Date.now(), diario = new Map();   // cosa è successo a ogni modello: serve a capire i problemi
+    const segna = (m, t) => diario.set(m, `${diario.get(m) || m + ':'} ${t} ${((Date.now() - inizio) / 1000).toFixed(1)}s;`);
     return new Promise((ok, ko) => {
       const attivi = new Map();
-      let vince = null, primo = null, timer, chiuso = false;
-      const ferma = () => attivi.forEach((c) => c.abort());
-      const chiudi = (f, v) => { if (chiuso) return; chiuso = true; clearTimeout(timer); opz.signal?.removeEventListener('abort', annulla); ferma(); f(v); };
+      let scrive = null, primo = null, timer, chiuso = false;
+      const chiudi = (f, v) => { if (chiuso) return; chiuso = true; clearTimeout(timer); opz.signal?.removeEventListener('abort', annulla); attivi.forEach((c) => c.abort()); f(v); };
       const annulla = () => chiudi(ko, new Errore('annullato', ''));
       if (opz.signal?.aborted) return annulla();
       opz.signal?.addEventListener('abort', annulla);
+      // Riparte a ogni parola ricevuta: scatta sia se nessuno scrive, sia se chi scriveva si è piantato.
+      const aspetta = () => { clearTimeout(timer); if (coda.length) timer = setTimeout(parti, SORPASSO); };
       const parti = () => {
         clearTimeout(timer);
         const m = coda.shift();
         if (!m) return;
         const ctl = new AbortController();
         attivi.set(m, ctl);
-        if (coda.length) timer = setTimeout(() => { if (!vince) parti(); }, SORPASSO);
+        segna(m, 'chiesto');
+        aspetta();
         chiamaModello(m, prompt, {
-          k: opz.k, livello: opz.livello, signal: ctl.signal,
+          k: opz.k, signal: ctl.signal,
+          onRisposta: () => segna(m, 'risponde'),
           onTesto: (t) => {
-            if (chiuso || (vince && vince !== m)) return;
-            if (!vince) { vince = m; clearTimeout(timer); attivi.forEach((c, x) => { if (x !== m) c.abort(); }); }
-            opz.onTesto?.(t);
+            if (chiuso) return;
+            if (!scrive) { scrive = m; segna(m, 'scrive'); }
+            if (scrive === m) { aspetta(); opz.onTesto?.(t); }
           },
-        }).then((r) => { metti(m); chiudi(ok, r); }, (e) => {
+        }).then((r) => {
+          if (r.incompleta && (attivi.size > 1 || coda.length) && !chiuso) throw err('interrotto');
+          metti(m); segna(m, 'finisce');
+          // Chi era partito prima ed è ancora in corsa è lento: la prossima volta si comincia dal più rapido.
+          for (const x of attivi.keys()) { if (x === m) break; metti(x, 'lento'); }
+          chiudi(ok, { ...r, diario: [...diario.values()].join(' ') });
+        }).catch((e) => {
           attivi.delete(m);
-          if (chiuso || e.codice === 'annullato') return;
-          if (!(e.codice in PAUSA)) return chiudi(ko, e);
-          metti(m, e.codice);
+          if (chiuso) return;
+          segna(m, e.codice || 'errore');
+          if (!RIPROVABILI.includes(e.codice)) return chiudi(ko, e);
+          if (e.codice in PAUSA) metti(m, e.codice);
           primo ||= e;   // si mostra il motivo del modello principale
-          if (vince === m) vince = null;
-          if (vince) return;
-          if (coda.length) parti(); else if (!attivi.size) chiudi(ko, primo);
+          if (scrive === m) scrive = null;
+          if (coda.length && !scrive) parti();
+          else if (!attivi.size) chiudi(ko, new Errore(primo.codice, primo.message, [primo.dettaglio, ...diario.values()].filter(Boolean).join(' | '), primo.link));
         });
       };
       parti();
@@ -225,9 +240,9 @@ ${traduzione}
       const r = await chiedi(richiestaTraduzione(dati), { signal, onTesto: (t) => onParziale?.(interpreta(t, dati.da, dati.a)) });
       const esito = interpreta(r.testo, dati.da, dati.a);
       if (!esito.traduzione) throw err('vuoto');
-      return { ...esito, incompleta: r.incompleta, modello: r.modello, secondi: (Date.now() - inizio) / 1000 };
+      return { ...esito, incompleta: r.incompleta, modello: r.modello, diario: r.diario, secondi: (Date.now() - inizio) / 1000 };
     },
-    async spiega(dati, { signal, onTesto } = {}) { return (await chiedi(richiestaSpiegazione(dati), { signal, onTesto, livello: 'low' })).testo.replace(/\*\*|^#+\s*/gm, '').trim(); },
+    async spiega(dati, { signal, onTesto } = {}) { return (await chiedi(richiestaSpiegazione(dati), { signal, onTesto })).testo.replace(/\*\*|^#+\s*/gm, '').trim(); },
     // Fa una vera mini traduzione: controllare solo la chiave non basta, Google può accettarla e poi rifiutare di tradurre.
     async provaChiave(k) { await chiedi('Traduci in portoghese brasiliano, rispondi solo con la traduzione: ciao', { k }); },
   };
